@@ -1,6 +1,8 @@
-# Remote Machine Synchronization Reference (Laptop & Workstation)
+# Example: One Personal Multi-Machine Setup (Laptop & Workstation)
 
-This document describes the multi-machine synchronization architecture powered by **SyncMe**. It defines the configured workspaces, directory and file mappings, `.smignore` exclusion patterns, workstation `config.toml` specifications, and the step-by-step onboarding procedure for remote workstations.
+This page is one personal example, not the general recipe. It shows how one user syncs shell, terminal and AI agent configuration between a laptop and a workstation: the workspaces, directory and file mappings, `.smignore` patterns, the workstation `config.toml`, and the onboarding steps used. Paths, workspace names and the fish shell commands below are specific to this setup; adapt them to yours.
+
+For the general setup, follow [setup](./setup.md); for every configuration option, see [configuration](./configuration.md).
 
 ---
 
@@ -248,7 +250,7 @@ Ensure Python 3.12+ and `syncme-client` are installed and available in `$PATH`:
 # Clone the repository workspace if not already present
 mkdir -p ~/projects
 cd ~/projects
-git clone https://github.com/<your-username>/SyncMe.git
+git clone --recurse-submodules <root-repo-url> SyncMe
 cd SyncMe/SyncMe-Client
 
 # Install syncme-client tool via uv (or pip)
@@ -287,7 +289,7 @@ micro ~/.claude/.smignore
 > [!TIP]
 > **Conflict Strategy on New Machines:**
 > In `syncme-client`, the CLI option for conflict resolution is `--conflict-strategy [ask|server|local|both]`.
-> When onboarding a new machine, use `--conflict-strategy server` so the server's established versions win any discrepancies, archiving existing skeleton local files and downloading the remote state.
+> When onboarding a new machine, use `--conflict-strategy server`. It does not skip the prompt: it makes `s` (server wins) the default answer, so press Enter for each conflict, or answer `S` once to let the server win every remaining conflict in the run. With server wins, the existing local file is archived and the server version is downloaded.
 > The `-d` / `--directory` parameter targets any workspace by name, including the `shell-files` file group.
 
 Execute the initial reconciliation for each workspace:
