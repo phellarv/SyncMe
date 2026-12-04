@@ -1,0 +1,60 @@
+# Republish the Gitea wiki whenever its sources change on main.
+#
+# Needs, besides Actions being enabled for this repository:
+# - `wiki: write` for GITEA_TOKEN (requested below; capped by Settings → Actions → General).
+# - Read access to the private submodule repositories: the owner's Settings → Actions → General
+#   → Cross-Repository Access must list SyncMe-Client and SyncMe-Server.
+# No host names here: this file is exported to the GitHub mirror, which ignores .gitea/.
+name: Publish wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - TLDR.md
+      - "docs/**"
+      - SyncMe-Client
+      - SyncMe-Server
+      - scripts/build_wiki.py
+      - scripts/publish_wiki.sh
+      - .gitea/workflows/publish-wiki.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  wiki: write
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # A manual run from another branch would publish unmerged docs.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          submodules: false
+          persist-credentials: false   # the publish step sets its own header; two would conflict
+
+      - name: Build and publish the wiki
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          SERVER: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.repository }}
+          GIT_AUTHOR_NAME: SyncMe wiki publisher
+          GIT_AUTHOR_EMAIL: actions@noreply.invalid
+          GIT_COMMITTER_NAME: SyncMe wiki publisher
+          GIT_COMMITTER_EMAIL: actions@noreply.invalid
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"   # log masking only knows the raw token, not this encoding
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${SERVER}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}"
+          SUBMODULE_URL_BASE="${SERVER}/${OWNER}" scripts/publish_wiki.sh "${SERVER}/${REPOSITORY}.wiki.git"

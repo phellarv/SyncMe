@@ -105,8 +105,9 @@ local copies of overwritten or deleted files).
 
 ### `[[files]]`
 
-Single files from anywhere on the disk, grouped into a workspace. Use this for dotfiles, so no
-`.syncme/` directory is created next to them.
+Single files from anywhere on the disk, grouped into a workspace. Use this for dotfiles: the state
+database lives in a central directory instead of a `.syncme/` directory next to them. Archive copies
+still go to `.syncme/archive/` next to the file (see [Usage](./usage.md#archive)).
 
 | Field | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -215,6 +216,8 @@ cp .env.example .env
 | `ARCHIVE_DIR` | `<STORAGE_DIR>/archive` | Archive of files deleted through the API. |
 | `DB_PATH` | `<DATA_DIR>/server_state.db` | SQLite database (WAL mode). |
 | `MAX_UPLOAD_BYTES` | `268435456` (256 MiB) | Largest accepted upload; larger ones get HTTP 413. |
+| `QUEUE_MAXSIZE` | `100` | Events queued per event stream. A client that falls further behind has its stream closed, then reconnects and reconciles. Minimum 1. |
+| `MAX_SUBSCRIBERS_PER_CLIENT` | `10` | Open event streams per client name; more get HTTP 429. Each workspace of each running client opens one. Minimum 1. |
 | `TRUST_PROXY_HEADERS` | `false` | When `true`, the client source IP is the first entry of `X-Forwarded-For`; when `false`, the peer address. The IP is used in the failed-login log and the per-client activity record, never for an access decision. |
 | `BACKUP_DIR` | unset | Where `backup` writes archives. No default: `backup` needs this or `--dest`. Docker Compose sets `/backups` in the `backup` service. |
 | `BACKUP_KEEP` | `0` | Number of backups kept by `backup`; `0` keeps all. `.env.example` sets `7`. |

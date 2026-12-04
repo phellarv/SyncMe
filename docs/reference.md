@@ -125,8 +125,9 @@ like a conflict copy. Resolving conflicts is covered in [usage](./usage.md).
   `X-Client-ID`, all streams of the same key are skipped.
 - Every 15 seconds without an event the server sends a keepalive comment, and on every wake-up it
   checks the key again; a revoked or changed key ends the stream.
-- One key may hold at most 10 open streams; more get `429`. Each stream has a queue of 100 events;
-  if it overflows, the server ends the stream.
+- One key may hold at most 10 open streams (`MAX_SUBSCRIBERS_PER_CLIENT`); more get `429`. Each
+  stream has a queue of 100 events (`QUEUE_MAXSIZE`); if it overflows, the server ends the stream.
+  Both numbers are defaults that the server operator can change.
 - Events missed while disconnected are not replayed. The client reconciles each time a stream
   opens, so nothing is lost.
 - The client treats 60 seconds of silence as a dead connection. It reconnects with exponential

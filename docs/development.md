@@ -109,3 +109,32 @@ local `.env`, and use their own test key. They never touch a live server's data.
 
 `scripts/` holds an internal script that exports the repositories to public GitHub mirrors;
 `scripts/` and `docs/superpowers/` are left out of that export.
+
+## Publishing the wiki
+
+The internal Gitea wiki is generated from `README.md`, `TLDR.md`, `docs/` and the submodule
+`README.md` and `TLDR.md` files by `scripts/build_wiki.py`. These files are the source: never edit
+the wiki in the web UI, because the next publish overwrites it. The script turns each source file
+into a wiki page, rewrites relative links to wiki pages, and writes the sidebar and footer. The page
+list and the sidebar are at the top of the script, so a new `docs/` page is added there too. Test
+it with `python3 -m unittest scripts/test_build_wiki.py`.
+
+The Gitea workflow `.gitea/workflows/publish-wiki.yml` publishes the wiki on every push to `main`
+that changes these sources or a submodule pin, and can be started by hand from the Actions tab. It
+runs `scripts/publish_wiki.sh`, which builds the wiki from the committed sources and the submodules
+at their pinned commits, and commits and pushes only when a page changed. The workflow needs:
+
+- Actions enabled for the repository, with `wiki: write` allowed for the job token.
+- The owner's Settings → Actions → General → Cross-Repository Access listing `SyncMe-Client` and
+  `SyncMe-Server`, so the job can read the pinned submodule READMEs.
+
+To publish by hand, with the submodules checked out at their pins:
+
+```bash
+scripts/publish_wiki.sh <wiki clone URL>
+```
+
+The header of `scripts/publish_wiki.sh` has the clone URL for the internal wiki.
+
+The script refuses uncommitted doc sources and a submodule checkout that differs from its pin.
+Test it with `pytest scripts/test_publish_wiki.py`.

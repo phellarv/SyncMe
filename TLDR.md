@@ -66,14 +66,14 @@ syncme-client run
 | `syncme-client init [-d <ws>] [--conflict-strategy ask\|server\|local\|both]` | First-time reconciliation between local disk and server. |
 | `syncme-client run [-d <ws>]` | Long-running daemon with filesystem watcher and SSE stream. |
 | `syncme-client sync [-d <ws>]` | One-off synchronization pass (reconcile then exit). |
-| `syncme-client status [-d <ws>]` | Print tracked file count and sync status. |
-| `syncme-client history <file_path> [-l <limit>]` | Show revision history for a file (`Revision`, `Size`, `Client`, `Deleted`). |
+| `syncme-client status [-d <ws>]` | Print the number of tracked files per workspace. |
+| `syncme-client history <file_path> [-l <limit>]` | Show revision history for a file (`Revision`, `Timestamp`, `Size`, `Client`, `Deleted`). |
 | `syncme-client restore <file_path> -r <rev>` | Roll back a file to an earlier Content-Addressable Storage revision. |
 | `syncme-client conflicts list` | List pending conflict files (`*.conflict.*`). |
 | `syncme-client conflicts count [--format plain\|waybar\|json]` | Return number of unresolved conflicts (for Waybar / scripts). |
 | `syncme-client conflicts resolve` | Interactive inline terminal diff wizard (keep local, keep server, or manual edit). |
 | `syncme-client archive list [-d <ws>]` | List local safety-archived deleted files. |
-| `syncme-client archive restore <name> [target]` | Restore an archived file from `.syncme/archive/`. |
+| `syncme-client archive restore [-d <ws>] <name> [target]` | Restore an archived file from `.syncme/archive/` (`-d` is required when more than one workspace is configured). |
 
 ---
 

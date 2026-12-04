@@ -199,8 +199,8 @@ The image runs as uid/gid 1000 (user `app`). `docker-compose.yml` runs the `serv
 | What | Limit | Answer when exceeded |
 | :--- | :--- | :--- |
 | Upload size | `MAX_UPLOAD_BYTES`, default 256 MiB; checked on `Content-Length` and on the bytes received | `413` |
-| Event streams | 10 open streams per client name | `429` |
-| Events queued per stream | 100; a client that falls behind has its stream closed and reconnects | stream ends |
+| Event streams | `MAX_SUBSCRIBERS_PER_CLIENT`, default 10 open streams per client name | `429` |
+| Events queued per stream | `QUEUE_MAXSIZE`, default 100; a client that falls behind has its stream closed and reconnects | stream ends |
 | Path component | 230 bytes (UTF-8) | `400` |
 | Whole path | 3500 bytes | `400` |
 | Reserved names | components starting with `.syncme-upload-`, and conflict-copy names (`<name>.conflict.<digits>...`) | `400` |
