@@ -91,16 +91,16 @@ Handler: `put_file` in `SyncMe-Server/app/main.py`.
     It catches and logs its own errors, so it never fails a request.
 
 A delete (`delete_file`) follows the same shape without a body: `db.delete_file` checks the revision,
-writes the tombstone rows and calls `storage.archive_file` inside the same transaction, then the handler
-broadcasts `file_deleted`.
+writes the tombstone rows and calls `storage.archive_file` inside the same transaction (returning `409`
+if an existing file blocks the archive parent directory), then the handler broadcasts `file_deleted`.
 
 The two restore routes (`restore_archive`, `restore_history`) read their JSON body with
 `_read_bounded_json` and go through `storage.restore_file` / `storage.restore_cas_file`, which both end
 in `_commit_restored_file`. That function copies the source to a temp file in the workspace root, then
-calls `db.upsert_file(..., before_commit=commit_file)`, where `commit_file` only creates the parent
-directories and renames. One difference from an upload: for an archive restore the content is hashed and
-stored in the CAS before `upsert_file`, outside the transaction; a history restore reuses the CAS object
-that already exists. Both broadcast `file_updated`.
+calls `db.upsert_file(..., before_commit=commit_file, on_noop=...)`, where `commit_file` creates the
+parent directories, stores the CAS object for archive restores (so a `409` leaves no orphan CAS object),
+and renames the temp file into place. Both record the temp file's `st_mtime` in the database and
+broadcast `file_updated` unless the restore was a no-op.
 
 ### Download: `GET /api/v1/workspaces/{workspace_id}/files/{path}`
 
@@ -120,7 +120,8 @@ shape, but reads the row with `db.get_file_version` and serves the CAS object fr
 
 `get_state` calls `db.get_state(workspace_id, since_revision)`, which returns `dict(row)` for every
 `files` row with `revision > since_revision`, and records client activity with
-`revision=since_revision`. Together with the upload and delete handlers, which record the new revision,
+`revision=min(since_revision, latest_revision)` so an out-of-range `since_revision` cannot inflate
+`last_synced_revision`. Together with the upload and delete handlers, which record the new revision,
 that is where `last_synced_revision` in `client_state` comes from (`record_client_activity` keeps the
 maximum).
 
@@ -133,8 +134,9 @@ maximum).
 - `verify_token` calls `keystore.authenticate(credentials.credentials)`. On `None` it logs
   `authentication failed from <ip>` on `syncme.auth` (never the token) and raises `401`
   ("Invalid or missing API key"). Otherwise it returns the client name.
-- `_source_ip` returns the first `X-Forwarded-For` entry when `settings.TRUST_PROXY_HEADERS` is true,
-  otherwise the peer address; truncated to 64 characters.
+- `_source_ip` returns the first `X-Forwarded-For` entry when `settings.TRUST_PROXY_HEADERS` is true
+  and the value parses as a valid IP address (`ipaddress.ip_address`), otherwise the peer address;
+  truncated to 64 characters.
 
 `SyncMe-Server/app/keys.py`:
 
@@ -242,8 +244,8 @@ seen. Options and procedures: [Pruning history](./operations.md#pruning-history)
   replaces the values of `token`, `access_token`, `api_key` and `key` (`SENSITIVE_QUERY_PARAMS`) with
   `***`. It never drops a record.
 - Application loggers: `syncme.auth`, `syncme.keys`, `syncme.storage`, `syncme.db`, `syncme.index`,
-  `syncme.backup`, `syncme.health`. They propagate to the root logger. `index_existing_files` prints its
-  per-file skip warnings with `print`, not through a logger.
+  `syncme.backup`, `syncme.health`. They propagate to the root logger (`index_existing_files` logs its
+  per-file skip warnings on `syncme.index`).
 
 ## Container layout
 
@@ -285,9 +287,9 @@ them. The listen address comes from the uvicorn command line.
    `def` handler.
 5. If the endpoint changes files, write through `db.upsert_file` / `db.delete_file` (they own the
    revision counter and the transaction), then call `events.broadcaster.broadcast(...)`.
-6. Add the route to the parametrized list in `test_every_workspace_route_requires_a_valid_key`
-   (`SyncMe-Server/tests/test_auth.py`). The list is written out by hand and does not yet cover the
-   `history`, `revisions` and `GET .../files` (listing) routes.
+6. Add the route to `WORKSPACE_ROUTE_REQUESTS` in `SyncMe-Server/tests/test_auth.py` and
+   `WORKSPACE_ROUTES` in `SyncMe-Server/tests/test_path_security.py`. Both files assert mechanically
+   against `app.routes` that every workspace route is covered.
 7. Update the table in [REST API](./reference.md#rest-api).
 
 ### A new environment setting

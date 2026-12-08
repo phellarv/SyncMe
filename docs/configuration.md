@@ -113,7 +113,7 @@ still go to `.syncme/archive/` next to the file (see [Usage](./usage.md#archive)
 | :--- | :--- | :--- | :--- |
 | `local_path` | path | required | Local file. `~` is expanded. |
 | `workspace` | string | `"files"` | Workspace the file belongs to on the server. All `[[files]]` blocks with the same `workspace` form one group. |
-| `remote_path` | string | file name of `local_path` | Path of the file inside the workspace on the server. A leading `/` is removed. |
+| `remote_path` | string | file name of `local_path` | Path of the file inside the workspace on the server. A leading `/` is removed; an explicit empty value (`""`), `..`, `\`, or NUL byte is rejected. |
 | `conflict_strategy` | string | `"ask"` | As for directories. In a group, the value of the first `[[files]]` block of that workspace is used. |
 | `replace_symlinks` | boolean | `false` | As for directories. |
 
@@ -138,7 +138,7 @@ override the config file.
 | `SYNCME_API_KEY` | `[server] api_key` (same checks as in the file) |
 | `SYNCME_CLIENT_ID` | `[server] client_id` |
 | `SYNCME_SYNC_DIR` | `local_path` of the first `[[directories]]` block |
-| `SYNCME_REQUEST_TIMEOUT` | `[server] request_timeout` |
+| `SYNCME_REQUEST_TIMEOUT` | `[server] request_timeout` (must be a finite positive number) |
 
 ## Ignoring files: .smignore and exceptions
 

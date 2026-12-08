@@ -11,7 +11,7 @@ With Docker Compose, run them as one-off containers from the directory that hold
 | Service | Runs | Mounts | Runs as | Use it for |
 | :--- | :--- | :--- | :--- | :--- |
 | `keys` | `python -m app.keys` | key directory (read-write) | `KEYS_UID:KEYS_GID` (default `1000:1000`) | `add`, `list`, `revoke` |
-| `cli` | `python -m app.cli` | data (read-write), storage and keys (read-only) | `KEYS_UID:KEYS_GID` | `clients`, `status`, `client status` |
+| `cli` | `python -m app.cli` | data (read-write), storage and keys (read-only) | `SERVER_UID:SERVER_GID` (default `1000:1000`) | `clients`, `status`, `client status` |
 | `backup` | `python -m app.cli` | data, storage, keys and the backup directory (all read-write); reads `.env` | `SERVER_UID:SERVER_GID` (default `1000:1000`) | `prune`, `backup`, `verify-backup`, `restore` |
 
 ```bash
@@ -65,7 +65,7 @@ docker compose run --rm cli client status laptop
 - `status`: one row per workspace with the current revision, file count, total size, last change, the client that made it, and how far each client lags behind (`all synced`, or `<client> (-<n>)`).
 - `client status <name>`: creation date, status and last IP of one client, its revision per workspace compared with the server's, and its last 10 uploads or deletions. Exits 1 if the client is unknown.
 
-The last IP is the address of the connection, or the first `X-Forwarded-For` entry when `TRUST_PROXY_HEADERS=true` (see [Reverse proxy](#reverse-proxy)).
+The last IP is the address of the connection, or the first valid IP address in `X-Forwarded-For` when `TRUST_PROXY_HEADERS=true` (malformed or non-IP values are ignored and fall back to the peer address; see [Reverse proxy](#reverse-proxy)).
 
 `GET /health` answers `{"status": "ok"}` without a key while the database is reachable, and 503 otherwise. The Docker Compose health check uses it. Server logs:
 
@@ -117,7 +117,7 @@ python -m app.cli verify-backup ./backups/syncme-backup-20261105T031500Z.tar.gz
 ```
 
 - **Destination:** `--dest`, or `BACKUP_DIR`. There is no default; without either the command fails. The directory must exist. With Docker Compose, `BACKUP_DIR` on the host is mounted at `/backups` (default `./backups`).
-- **Output:** `syncme-backup-<UTC time>.tar.gz` with mode `0600`. The archive is read back and checked (layout, SHA-256 of every stored object, every object the database needs) before it gets its final name. The archive is not encrypted.
+- **Output:** `syncme-backup-<UTC time>.tar.gz` with mode `0600`. The archive is read back and checked (layout, SHA-256 of every stored object, every object the database needs, and `manifest.json` <= 1 MiB; the temporary database copy is staged next to the archive when writable instead of `/tmp`) before it gets its final name. The archive is not encrypted.
 - **Retention:** `--keep N`, or `BACKUP_KEEP`, deletes all but the newest N archives after the new one is verified. `0` keeps all. Only files named like `syncme-backup-<UTC time>.tar.gz` are deleted.
 - **Keys:** `keys.toml` is left out unless you pass `--include-keys`. It holds every client key in plain text, so such an archive is as sensitive as the key file.
 - **Off-site:** a backup on the same disk as the data does not survive a disk failure. Point `BACKUP_DIR` at another disk, or copy the archives off the machine.
@@ -131,11 +131,11 @@ python -m app.cli verify-backup ./backups/syncme-backup-20261105T031500Z.tar.gz
 `SyncMe-Server/systemd/` has a service and a timer. Every night at 03:15 (plus a random delay of up to 15 minutes) the service runs:
 
 ```bash
-docker compose run --build --rm backup prune --keep-days 14 --archive-days 14
-docker compose run --build --rm backup backup
+docker compose run --rm backup prune --keep-days 14 --archive-days 14
+docker compose run --rm backup backup
 ```
 
-A failed prune does not skip the backup. `--build` rebuilds the tool image first, so the job never runs older code than the checkout. `Persistent=true` makes a run that was missed while the machine was off happen at the next boot.
+A failed prune does not skip the backup. Rebuild tool images explicitly on upgrade with `docker compose --profile tools build`. `Persistent=true` makes a run that was missed while the machine was off happen at the next boot.
 
 Install it:
 
@@ -187,7 +187,7 @@ syncme-client init --conflict-strategy both    # or keep both versions
 
 ## Running as non-root
 
-The image runs as uid/gid 1000 (user `app`). `docker-compose.yml` runs the `server` and `backup` services as `SERVER_UID:SERVER_GID`, and the `keys` and `cli` services as `KEYS_UID:KEYS_GID`, all defaulting to 1000. Every service has a read-only root filesystem (only `/tmp`, a tmpfs, and the mounted directories are writable), drops all Linux capabilities and sets `no-new-privileges`.
+The image runs as uid/gid 1000 (user `app`). `docker-compose.yml` runs the `server`, `cli` and `backup` services as `SERVER_UID:SERVER_GID`, and the `keys` service as `KEYS_UID:KEYS_GID`, all defaulting to 1000. Every service has a read-only root filesystem (only `/tmp`, a tmpfs, and the mounted directories are writable), drops all Linux capabilities and sets `no-new-privileges`.
 
 - The data, storage, key and backup directories must be writable by that uid. Data created by an older, root-running install is owned by root: `chown -R` it to the uid before the first start.
 - Keep `KEYS_UID:KEYS_GID` equal to `SERVER_UID:SERVER_GID`. The key file has mode `0600`, so the server can only read it when it runs as the same user that wrote it.
@@ -217,7 +217,7 @@ A rejected upload leaves no file and no database row behind.
 
 Clients only accept an `https://` server URL (plain `http://` only for `localhost`, `127.0.0.1` and `::1`), so something must terminate TLS in front of the server. The server itself speaks plain HTTP on `PORT` (default 8000).
 
-- **Client IP:** by default the server logs and records the address of the connection, which behind a proxy is the proxy. Set `TRUST_PROXY_HEADERS=true` to use the first `X-Forwarded-For` entry instead (it appears in failed-login log lines and in `cli clients`). Only do this when the proxy replaces any `X-Forwarded-For` the client sent, or a client can put any address there.
+- **Client IP:** by default the server logs and records the address of the connection, which behind a proxy is the proxy. Set `TRUST_PROXY_HEADERS=true` to use the first `X-Forwarded-For` entry instead if it parses as a valid IP address (invalid values fall back to the peer address; it appears in failed-login log lines and in `cli clients`). Only do this when the proxy replaces any `X-Forwarded-For` the client sent, or a client can put any address there.
 - **Event streams:** each client keeps one long-lived `GET .../events` request open per workspace. With no events, the server sends a keepalive every 15 seconds, so proxy idle timeouts must be longer than that.
 - **Uploads:** the server enforces `MAX_UPLOAD_BYTES` itself. A proxy body limit must not be lower, or large files fail.
 - **Errors:** a 401 from the server stops the client daemon (exit code 78). A 403 or other denial from the proxy is treated as an ordinary error and retried.
@@ -243,7 +243,7 @@ docker compose --profile tools build   # server and the keys, cli and backup too
 docker compose up -d server
 ```
 
-`docker compose build` and `up --build` without `--profile tools` rebuild only the `server`, and `docker compose run` reuses an existing image. A stale tool image runs old code, which shows up as errors like `unrecognized arguments`. The systemd backup job always builds first.
+`docker compose build` and `up --build` without `--profile tools` rebuild only the `server`, and `docker compose run` reuses an existing image. A stale tool image runs old code, which shows up as errors like `unrecognized arguments`. Always run `docker compose --profile tools build` after upgrading so `keys`, `cli` and `backup` (including the systemd backup timer) use the new image.
 
 If `systemd/syncme-backup.*` changed, copy the files to `/etc/systemd/system/` again (keeping your `WorkingDirectory=`) and run `sudo systemctl daemon-reload`.
 

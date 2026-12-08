@@ -52,8 +52,9 @@ The daemon. Normally it runs as the systemd user service (see [setup.md](./setup
   - a file watcher that uploads local changes, batched over a short debounce (`debounce_seconds`),
   - an event stream (SSE) from the server that triggers a reconcile when another client changes something, and reconnects with backoff when it breaks,
   - a fallback poll that reconciles every `poll_interval_seconds` (`0` turns it off).
-- A failed reconcile inside a loop is logged and the loop carries on. If the very first reconcile fails (server unreachable, an HTTP error on the state request), the process exits non-zero and systemd restarts it.
+- A failed reconcile inside a loop is logged and the loop carries on.
 - An HTTP 401 anywhere ends the process with exit code 78 (see [Exit codes](#exit-codes)).
+- The shipped systemd unit sets `NoNewPrivileges=yes` and `PrivateTmp=yes` (note: on X11 setups without abstract sockets, `PrivateTmp=yes` isolates `/tmp/.X11-unix/` from `meld`; Wayland and D-Bus notifications are unaffected).
 
 Logs go to standard output. Under systemd:
 
@@ -68,7 +69,7 @@ syncme-client sync
 syncme-client sync -d notes
 ```
 
-Runs one reconcile per workspace (download remote changes, upload local ones) and prints `[<name>] Sync complete`. Useful when the daemon is not running. Per-file problems are printed as warnings; the command still prints `Sync complete` and exits 0.
+Runs one reconcile per workspace (download remote changes, upload local ones) and prints `[<name>] Sync complete`. Useful when the daemon is not running. Every matched workspace must be initialized before any workspace is synced. Per-file problems are printed as warnings; the command still prints `Sync complete` and exits 0.
 
 ## status and targets
 
@@ -160,12 +161,11 @@ Copies live in `<local_path>/.syncme/archive/` for a directory workspace, and in
 ```bash
 syncme-client archive list
 syncme-client archive list -d notes
-syncme-client archive restore -d notes projects__plan.md_1762300000
 syncme-client archive restore -d notes projects__plan.md_1762300000 projects/plan-old.md
 ```
 
 - `list` prints `[<name>] <n> archives found:` and one line per copy with its size.
-- `restore <archive name> [<target path>]` copies the archived file back. The target path is relative to the workspace directory (for `[[files]]`, to the file's directory) and cannot point outside it. Without a target path the original path is used.
+- `restore <archive name> <target path>` copies the archived file back atomically. The target path is relative to the workspace directory (for `[[files]]`, to the file's directory), must not start with `/` or `\`, and cannot target a symlink or point outside the workspace.
 - `restore` needs `-d` when more than one workspace is configured.
 - The restored file is a normal local change: the running daemon, or the next `sync`, uploads it.
 
@@ -202,10 +202,10 @@ Then add `"custom/syncme"` to one of the `modules-*` lists in the bar config.
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Success. Per-file warnings during `init` or `sync` do not change this. |
-| `1` | Configuration error (missing or malformed `api_key`, `url` or `client_id`, invalid config file), a workspace that is not initialized, a file outside every configured target (`history`, `restore`), a failed history or restore request (including a rejected key), or a sync pass that failed as a whole (for example the server is unreachable). |
-| `2` | Command-line usage error, such as an unknown command or option. |
-| `78` | The server rejected the API key (HTTP 401), for example because it was revoked. Only from `init`, `run` and `sync`. |
+| `1` | Configuration error (missing or malformed `api_key`, `url` or `client_id`, invalid config file), an unknown `-d <name>`, a workspace that is not initialized, a file outside every configured target (`history`, `restore`), a failed history or restore request, or a sync pass that failed as a whole (for example the server is unreachable). |
+| `2` | Command-line usage error, such as an unknown command, missing required argument, or invalid option. |
+| `78` | The server rejected the API key (HTTP 401), for example because it was revoked (from `init`, `run`, `sync`, `conflicts resolve`, `history`, and `restore`). |
 
 - `78` is `EX_CONFIG` from sysexits. The systemd unit sets `RestartPreventExitStatus=78`, so a revoked key stops the service instead of restarting it every 5 seconds. Put a new key in `api_key` and run `systemctl --user restart syncme-client.service`.
 - Only HTTP 401 means a rejected key. A 403 comes from something in front of the server (a proxy or firewall rule) and is handled like any other HTTP error.
-- `init`, `run`, `sync`, `history`, `restore` and `archive restore` with a `-d <name>` that is not in the config print `Directory '<name>' not found in config.` and exit 0.
+- `init`, `run`, `sync`, `history`, `restore` and `archive restore` with a `-d <name>` that is not in the config print `Directory '<name>' not found in config.` and exit 1.

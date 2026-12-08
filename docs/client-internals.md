@@ -19,7 +19,7 @@ the commands, see [usage](./usage.md).
 | `SyncMe-Client/client/db.py` | `LocalDB`: the local SQLite state (files, metadata, conflicts). |
 | `SyncMe-Client/client/watcher.py` | `Watcher` and `SyncEventHandler`: watchdog observer, turns filesystem events into debounced batches on the asyncio loop. |
 | `SyncMe-Client/client/ignore.py` | `.smignore` and `exceptions` matching (`is_ignored()`, `IgnoreParser`, `DEFAULT_IGNORES`). |
-| `SyncMe-Client/client/pathsafe.py` | `safe_join()` for server-supplied paths, `UnsafePathError`, `sha256_matches()`. |
+| `SyncMe-Client/client/pathsafe.py` | `safe_join()` for server-supplied paths, `atomic_copy_file()` for symlink-safe atomic replacements, `UnsafePathError`, `sha256_matches()`. |
 | `SyncMe-Client/client/conflicts.py` | `ConflictResolver` used by `conflicts resolve`, and `format_inline_diff()` for its diff. |
 | `SyncMe-Client/client/notifications.py` | `handle_conflict_notification()`: `notify-send` with actions, Meld, `_safe()` for notification text. |
 | `SyncMe-Client/client/archive.py` | Local archive copies: `archive_file()`, `list_archive()`, `restore_file()`. |
@@ -35,7 +35,7 @@ syncme-client <command>
        [[directories]] -> LocalDB(<local_path>/.syncme/local_state.db) + APIClient + SyncEngine
        [[files]]       -> LocalDB(~/.local/share/SyncMe/state/<workspace>.db) + APIClient + FileGroupEngine
   -> _run_guarded(coro)              asyncio.run(); a 401 ends with exit code 78
-       run:  BaseEngine.run() for every engine, in one asyncio.gather()
+       run:  BaseEngine.run() for every engine, via gather_cancel_on_error()
        sync: engine.reconcile()
        init: engine.initial_sync(conflict_callback)
 ```
@@ -48,7 +48,7 @@ syncme-client <command>
   of the first file, `local_path` = the central state directory), so the commands can treat both
   kinds of pairs the same way.
 
-`BaseEngine.run()` calls `reconcile()` once, then runs three coroutines with `asyncio.gather()`:
+`BaseEngine.run()` calls `reconcile()` once, then runs three coroutines with `gather_cancel_on_error()` (cancelling sibling tasks on failure and cancelling/awaiting `self._tasks` in `finally`):
 
 | Loop | Trigger | Code |
 | :--- | :--- | :--- |
@@ -99,7 +99,7 @@ Both subclass `BaseEngine` and implement `reconcile()`, `initial_sync()`, `_watc
 | Method | Does |
 | :--- | :--- |
 | `_reconcile_remote_entry()` | Apply one server entry: skip if the local row is as new, fast-forward if content already matches, otherwise download; decides whether the local file is a conflict. Returns `True` for a retryable skip. |
-| `apply_server_deletion()` | Delete locally only if the file is tracked and unchanged; archive it first. |
+| `apply_server_deletion()` | Delete locally only if the file is a tracked, unchanged regular file (skips symlinks, directories and FIFOs with a warning); archive it first. |
 | `_upload_local_file_if_changed()` | Compare mtime/size with the row, hash, upload with `If-Match`; handles `409` (see below). |
 | `_delete_remote_file()` | Send a local deletion; `404` drops the row, `409` is left alone. |
 | `_initial_sync_entry()` | One path of `init`: upload, download, unchanged, or the user's conflict choice (`s`, `l`, `b`). |
@@ -108,8 +108,10 @@ Both subclass `BaseEngine` and implement `reconcile()`, `initial_sync()`, `_watc
 | `record_and_spawn_conflict()` | Record the conflict and start the notification task. |
 | `_sse_loop()`, `_poll_loop()`, `_reconcile_safely()`, `run()` | The loops. |
 
-Files larger than `STREAM_THRESHOLD` (64 KiB, `SyncMe-Client/client/api.py`) are uploaded as a `Path` and streamed
-in 64 KiB chunks, and downloaded with `download_file_to_path()`; smaller files go through memory.
+Files larger than `STREAM_THRESHOLD` (64 KiB, `SyncMe-Client/client/api.py`) — as well as downloads
+without a known `size` (such as `409 revision_mismatch` responses) when using a real `APIClient` — are
+streamed via `download_file_to_path()`; uploads larger than `STREAM_THRESHOLD` are passed as a `Path`
+and streamed in 64 KiB chunks. Smaller known-size files go through memory.
 
 ## Local state
 
@@ -131,7 +133,7 @@ in 64 KiB chunks, and downloaded with `download_file_to_path()`; smaller files g
 
 `safe_join(root, rel)` in `SyncMe-Client/client/pathsafe.py` is the only way a server path becomes a local path in
 `SyncEngine` and in `archive.restore_file()`. It raises `UnsafePathError` for an empty path, a NUL
-byte, a backslash, a leading `/`, an empty, `.` or `..` component, or a path whose real parent
+byte, Unicode control (`Cc`) or format/bidi (`Cf`) characters, a backslash, a leading `/`, an empty, `.` or `..` component, or a path whose real parent
 directory is outside the real root (which also rejects symlinked parents). `SyncEngine.reconcile()`
 and `initial_sync()` log and skip such entries. `sha256_matches()` treats a missing expected hash as
 a match.
@@ -211,10 +213,10 @@ Naming, listing and restoring are covered in [usage](./usage.md#archive).
 | `describe_stream_error(exc)` | `SyncMe-Client/client/errors.py` | Short, log-safe text for a broken event stream: type, plus status and URL path for an HTTP error. |
 | Not initialized | `check_initialized()` in `cli.py` | Exit 1. |
 
-Only `init`, `run` and `sync` can exit with 78: `history` and `restore` catch every exception inside
-the coroutine and exit 1, and `conflicts resolve` uses plain `asyncio.run()`. `status`, `targets`,
-`archive` and `conflicts` do not call `_require_server_config()`. The full table is in
-[usage](./usage.md#exit-codes).
+`init`, `run`, `sync`, `conflicts resolve`, `history` and `restore` all run through `_run_guarded()`,
+so an HTTP 401 exits with `78` (`EXIT_AUTH`). `sync` checks that every matched workspace is
+initialized before syncing any of them. `status`, `targets`, `archive` and `conflicts list`/`count`
+do not call `_require_server_config()`. The full table is in [usage](./usage.md#exit-codes).
 
 When you add an `except Exception` anywhere on a path that talks to the server, keep the
 `if is_auth_error(e): raise` line in it.
